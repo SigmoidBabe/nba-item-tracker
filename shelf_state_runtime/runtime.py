@@ -15,20 +15,22 @@ _DEFAULTS = {
     'person_overlap_threshold': 0.0, 'ssim_threshold': 0.985,
     'ssim_reference_area': 18763, 'reference_update_interval_seconds': 1.0,
     'event_cooldown_seconds': 1.0, 'report_no_change': False,
-    'wrist_confidence': 0.5,
+    'wrist_confidence': 0.5, 'fps': None,
 }
 
 
 def _parameters(config):
     params = dict(_DEFAULTS)
-    values = config.get('parameter_keys', {})
+    values = config
     if not isinstance(values, dict):
-        raise ValueError('config.parameter_keys must be an object')
+        raise ValueError('config must be an object')
     unknown = set(values) - set(params)
     if unknown:
-        raise ValueError(f'Unknown parameter_keys: {sorted(unknown)}')
+        raise ValueError(f'Unknown config keys: {sorted(unknown)}')
     params.update(values)
     for key in params:
+        if key == 'fps' and params[key] is None:
+            continue
         if key == 'report_no_change':
             value = params[key]
             if not isinstance(value, bool):
@@ -43,6 +45,8 @@ def _parameters(config):
     for key in ('wrist_overlap_threshold', 'person_overlap_threshold', 'ssim_threshold', 'wrist_confidence'):
         if not 0 <= params[key] <= 1:
             raise ValueError(f'{key} must be between 0 and 1')
+    if params['fps'] is not None and params['fps'] <= 0:
+        raise ValueError('fps must be positive')
     if params['hand_box_size'] <= 0 or params['ssim_reference_area'] <= 0:
         raise ValueError('hand_box_size and ssim_reference_area must be positive')
     for key in ('reference_update_interval_seconds', 'event_cooldown_seconds'):
@@ -99,8 +103,11 @@ class ShelfStateRuntime:
         self.config = config
         self.sessions = {}
         self.engine = None
-        if not isinstance(config.get('engine_path'), str) or not config['engine_path']:
-            raise ValueError('engine_path is required')
+        model = config.get('model')
+        pose = model.get('person_pose') if isinstance(model, dict) else None
+        self.engine_path = pose.get('engine') if isinstance(pose, dict) else None
+        if not isinstance(self.engine_path, str) or not self.engine_path:
+            raise ValueError('config.model.person_pose.engine is required')
         self.size = config.get('input_size', [640, 640])
         if not isinstance(self.size, (list, tuple)) or len(self.size) != 2 or any(not isinstance(x, int) or x <= 0 for x in self.size):
             raise ValueError('input_size must be [height, width] with positive integers')
@@ -109,6 +116,9 @@ class ShelfStateRuntime:
         if not 0 <= self.confidence <= 1 or not 0 <= self.iou <= 1:
             raise ValueError('confidence_threshold and iou_threshold must be between 0 and 1')
         self.device_id = int(config.get('device_id', 0))
+        self.batch_size = config.get('batch_size', 8)
+        if isinstance(self.batch_size, bool) or not isinstance(self.batch_size, int) or self.batch_size <= 0:
+            raise ValueError('batch_size must be a positive integer')
 
     def create_session(self, session):
         sid = session['session_id']
@@ -159,7 +169,7 @@ class ShelfStateRuntime:
             return {}
         image = frame['image']
         if self.engine is None:
-            self.engine = PoseEngine(self.config['engine_path'], self.size, self.confidence, self.iou, self.device_id)
+            self.engine = PoseEngine(self.engine_path, self.size, self.confidence, self.iou, self.device_id, self.batch_size)
         people, keypoints = self.engine.infer(image)
         gpu_image = cp.asarray(image)
         # OpenCV-compatible integer BGR-to-gray conversion on the GPU.

@@ -51,7 +51,7 @@ extern "C" __global__ void greedy_nms(const float* boxes, unsigned char* keep,
 
 
 class PoseEngine:
-    def __init__(self, path, size, confidence, iou, device_id):
+    def __init__(self, path, size, confidence, iou, device_id, batch_size=8):
         self.device = cp.cuda.Device(device_id)
         self.device.use()
         self.logger = trt.Logger(trt.Logger.WARNING)
@@ -73,7 +73,8 @@ class PoseEngine:
         if len(shape) != 4:
             raise ValueError('Expected NCHW input')
         self.height, self.width = size
-        target = (1, 3, self.height, self.width)
+        target = (batch_size, 3, self.height, self.width)
+        self.batch_size = batch_size
         if any(a != -1 and a != b for a, b in zip(shape, target)):
             raise ValueError(f'Engine input shape {shape} does not match {target}')
         if not self.context.set_input_shape(self.inputs[0], target):
@@ -81,17 +82,27 @@ class PoseEngine:
         self.confidence, self.iou = confidence, iou
 
     def infer(self, image):
+        return self.infer_batch([image])[0]
+
+    def infer_batch(self, images):
+        if not images or len(images) > self.batch_size:
+            raise ValueError('Batch must contain between 1 and batch_size images')
         self.device.use()
-        image = cp.ascontiguousarray(cp.asarray(image))
-        if image.ndim != 3 or image.shape[2] != 3 or image.dtype != cp.uint8:
-            raise ValueError('Frame image must be BGR uint8 HWC')
-        h, w = image.shape[:2]
-        scale = min(self.width / w, self.height / h)
-        nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
-        left, top = (self.width - nw) // 2, (self.height - nh) // 2
-        inp = cp.empty((1, 3, self.height, self.width), dtype=cp.float32)
-        n = inp.size
-        _RESIZE(((n + 255) // 256,), (256,), (image, inp, h, w, self.height, self.width, nh, nw, top, left))
+        inp = cp.zeros((self.batch_size, 3, self.height, self.width), dtype=cp.float32)
+        transforms = []
+        inputs = []
+        for index, image in enumerate(images):
+            image = cp.ascontiguousarray(cp.asarray(image))
+            if image.ndim != 3 or image.shape[2] != 3 or image.dtype != cp.uint8:
+                raise ValueError('Frame image must be BGR uint8 HWC')
+            inputs.append(image)
+            h, w = image.shape[:2]
+            scale = min(self.width / w, self.height / h)
+            nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
+            left, top = (self.width - nw) // 2, (self.height - nh) // 2
+            n = 3 * self.height * self.width
+            _RESIZE(((n + 255) // 256,), (256,), (image, inp[index], h, w, self.height, self.width, nh, nw, top, left))
+            transforms.append((h, w, nh, nw, top, left))
         dtype = np.dtype(trt.nptype(self.engine.get_tensor_dtype(self.inputs[0])))
         if dtype != np.float32:
             inp = inp.astype(dtype)
@@ -104,13 +115,17 @@ class PoseEngine:
         stream = cp.cuda.get_current_stream()
         if not self.context.execute_async_v3(stream.ptr):
             raise RuntimeError('TensorRT execution failed')
-        pred = out.squeeze()
+        if len(out.shape) != 3 or out.shape[0] != self.batch_size:
+            raise ValueError(f'Expected batched raw YOLO pose output, got {out.shape}')
+        return [self._decode(out[i], *transform) for i, transform in enumerate(transforms)]
+
+    def _decode(self, pred, h, w, nh, nw, top, left):
         if pred.ndim != 2:
-            raise ValueError(f'Expected raw YOLO pose output, got {out.shape}')
+            raise ValueError(f'Expected raw YOLO pose output, got {pred.shape}')
         if pred.shape[0] == 56:
             pred = pred.T
         if pred.shape[1] != 56:
-            raise ValueError(f'Expected 56 channels (one class, 17 keypoints), got {out.shape}')
+            raise ValueError(f'Expected 56 channels (one class, 17 keypoints), got {pred.shape}')
         # Decode and sort on the GPU; normalize to float32 for the NMS kernel.
         pred = pred[pred[:, 4] >= self.confidence].astype(cp.float32, copy=False)
         if not pred.shape[0]:
