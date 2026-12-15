@@ -59,7 +59,7 @@ def _zones(raw):
     if isinstance(raw, dict):
         return [(str(name), value) for name, value in raw.items()]
     if isinstance(raw, list):
-        return [(str(value.get('name', value.get('id', index))), value)
+        return [(str(value.get('zone_name', value.get('name', value.get('zone_id', value.get('id', index))))), value)
                 for index, value in enumerate(raw) if isinstance(value, dict)]
     raise ValueError('zones must be an object or list')
 
@@ -135,6 +135,8 @@ class ShelfStateRuntime:
         for name, data in state['zones_input']:
             if not isinstance(data, dict):
                 raise ValueError(f'Zone {name} must be an object')
+            if name in zones:
+                raise ValueError(f'Duplicate zone name: {name}')
             pts = _points(data.get('polygon', data.get('points', [])), w, h)
             if len(pts) < 3:
                 raise ValueError(f'Zone {name} needs at least three points')
@@ -150,7 +152,7 @@ class ShelfStateRuntime:
             area = int(np.count_nonzero(mask))
             if not area:
                 raise ValueError(f'Zone {name} has no pixels in the frame')
-            zones[name] = {'polygon': poly, 'points': pts, 'roi': (x1, y1, x2, y2),
+            zones[name] = {'zone_id': data.get('zone_id', data.get('id')), 'polygon': poly, 'points': pts, 'roi': (x1, y1, x2, y2),
                            'area': area, 'gpu_mask': cp.asarray(mask != 0), 'reference': None, 'reference_at': 0,
                            'interaction': False, 'last_event': None, 'changed': False, 'score': 1.0}
         state['zones'], state['shape'] = zones, tuple(shape[:2])
@@ -215,11 +217,11 @@ class ShelfStateRuntime:
                         zone['score'], zone['changed'] = score, score < threshold
                         if (zone['changed'] or p['report_no_change']) and (zone['last_event'] is None or now - zone['last_event'] >= p['event_cooldown_seconds']):
                             zone['last_event'] = now
-                            events.append({'data': {'zone_name': name, 'status': 'changed' if zone['changed'] else 'no_change', 'similarity_score': score, 'threshold': threshold}, 'boxes': boxes})
+                            events.append({'data': {'zone_id': zone['zone_id'], 'zone_name': name, 'status': 'changed' if zone['changed'] else 'no_change', 'similarity_score': score, 'threshold': threshold}, 'boxes': boxes})
                         zone['reference'], zone['reference_at'], zone['interaction'] = roi.copy(), now, False
                     elif p['reference_update_interval_seconds'] > 0 and now - zone['reference_at'] >= p['reference_update_interval_seconds']:
                         zone['reference'], zone['reference_at'] = roi.copy(), now
-                snapshots[name] = {'polygon': [list(pt) for pt in zone['points']], 'changed': zone['changed'], 'person_present': person_present, 'wrist_present': wrist_present, 'similarity_score': zone['score']}
+                snapshots[name] = {'zone_id': zone['zone_id'], 'polygon': [list(pt) for pt in zone['points']], 'changed': zone['changed'], 'person_present': person_present, 'wrist_present': wrist_present, 'similarity_score': zone['score']}
             results[sid] = {'snapshot': {'zones': snapshots, 'people': [{'box': b} for b in people], 'wrists': [{'box': b} for b in wrists]}, 'frame_boxes': boxes, 'events': events}
         return results
 
