@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "shelf-state-runtime"
-version = "0.1.0"
+version = "0.1.1"
 description = "TensorRT YOLO pose shelf state runtime"
 requires-python = ">=3.10"
 dependencies = ["numpy", "tensorrt", "opencv-python", "shapely"]

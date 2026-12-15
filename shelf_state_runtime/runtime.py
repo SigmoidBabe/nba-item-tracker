@@ -15,7 +15,7 @@ _DEFAULTS = {
     'person_overlap_threshold': 0.0, 'ssim_threshold': 0.985,
     'ssim_reference_area': 18763, 'reference_update_interval_seconds': 1.0,
     'event_cooldown_seconds': 1.0, 'report_no_change': False,
-    'wrist_confidence': 0.5, 'fps': None,
+    'wrist_confidence': 0.5,
 }
 
 
@@ -24,13 +24,8 @@ def _parameters(config):
     values = config
     if not isinstance(values, dict):
         raise ValueError('config must be an object')
-    unknown = set(values) - set(params)
-    if unknown:
-        raise ValueError(f'Unknown config keys: {sorted(unknown)}')
-    params.update(values)
+    params.update({key: value for key, value in values.items() if key in params})
     for key in params:
-        if key == 'fps' and params[key] is None:
-            continue
         if key == 'report_no_change':
             value = params[key]
             if not isinstance(value, bool):
@@ -45,8 +40,6 @@ def _parameters(config):
     for key in ('wrist_overlap_threshold', 'person_overlap_threshold', 'ssim_threshold', 'wrist_confidence'):
         if not 0 <= params[key] <= 1:
             raise ValueError(f'{key} must be between 0 and 1')
-    if params['fps'] is not None and params['fps'] <= 0:
-        raise ValueError('fps must be positive')
     if params['hand_box_size'] <= 0 or params['ssim_reference_area'] <= 0:
         raise ValueError('hand_box_size and ssim_reference_area must be positive')
     for key in ('reference_update_interval_seconds', 'event_cooldown_seconds'):
