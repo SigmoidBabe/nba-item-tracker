@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shelf-state-runtime"
+version = "0.1.0"
+description = "TensorRT YOLO pose shelf state runtime"
+requires-python = ">=3.10"
+dependencies = ["numpy", "tensorrt", "opencv-python", "shapely"]
+
+[project.entry-points."cv_demo.runtimes"]
+"shelf.state" = "shelf_state_runtime:ShelfStateRuntime"
+
+[tool.setuptools.packages.find]
+include = ["shelf_state_runtime*"]
